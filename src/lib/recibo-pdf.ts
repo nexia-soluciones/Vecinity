@@ -1,11 +1,16 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 
-// Datos fijos de la asociación (impresos en el recibo físico de Villa Catania).
-// Si en el futuro hay más colonias, mover a columnas de `colonias`.
-const ASOCIACION = "ASOCIACIÓN DE COLONOS DE VILLA CATANIA A.C.";
-const TEL = "TEL: 461 688 33 38";
-const BANCOMER = "0110552925";
-const CLABE = "012215001105529255";
+// Datos de la asociación que imprime el recibo. Viven en `colonias` (migr. 097):
+// antes estaban fijos aquí y cualquier villa habría entregado recibos con el
+// nombre y la cuenta bancaria de Villa Catania.
+export type ReciboVilla = {
+  nombre: string; // colonias.nombre
+  razonSocial: string | null; // encabezado; NULL = el nombre de la villa
+  telefono: string | null;
+  banco: string | null; // etiqueta de la cuenta ("Bancomer")
+  cuenta: string | null; // sin cuenta no se imprime la línea
+  clabe: string | null;
+};
 
 export type ReciboData = {
   folio: number;
@@ -14,6 +19,7 @@ export type ReciboData = {
   numeroCasa: string;
   concepto: string;
   monto: number;
+  villa: ReciboVilla;
 };
 
 // ---- Número a letras (español, MXN) --------------------------------------
@@ -83,6 +89,7 @@ export async function construirReciboPDF(d: ReciboData): Promise<Uint8Array> {
   const W = 612;
   const M = 40;
   const right = W - M;
+  const v = d.villa;
 
   const text = (
     s: string,
@@ -97,16 +104,50 @@ export async function construirReciboPDF(d: ReciboData): Promise<Uint8Array> {
     page.drawText(s, { x: px, y, size, font: f, color: opts.color ?? AZUL });
   };
 
+  // Tamaño de letra con el que `s` cabe en `max` puntos (sin bajar de 7): el
+  // nombre de la villa y la razón social ya no son un texto conocido.
+  const cabe = (s: string, f: typeof font, size: number, max: number) => {
+    let sz = size;
+    while (sz > 7 && f.widthOfTextAtSize(s, sz) > max) sz -= 0.5;
+    return sz;
+  };
+
   // Marco azul
   page.drawRectangle({ x: M - 10, y: 470, width: W - 2 * (M - 10), height: 280, borderColor: AZUL, borderWidth: 2.5 });
 
-  // Header izquierda
-  text(ASOCIACION, 0, 725, { size: 12, f: bold, center: (M + 330) / 2 + 40 });
-  text(TEL, 0, 710, { size: 10, f: bold, center: (M + 330) / 2 + 40 });
-  text("~ Villa Catania ~", 0, 682, { size: 22, f: italic, center: (M + 330) / 2 + 40 });
+  // Header izquierda. Centrado en cx; el encabezado va arriba de la caja RECIBO
+  // (puede usar hasta el margen), lo demás no debe entrar en ella (x = 400).
+  const cx = (M + 330) / 2 + 40;
+  const boxX = 400, boxW = 152;
+  const anchoEncabezado = 2 * (cx - M);
+  const anchoJuntoCaja = 2 * (boxX - 8 - cx);
+  const encabezado = v.razonSocial?.trim() || v.nombre.toUpperCase();
+  // Si no cabe en una línea a 9 pt va en dos, partida en el espacio más cercano
+  // a la mitad, antes que salirse del marco. La de Catania cabe en una a 12 pt.
+  let yTel = 710;
+  if (bold.widthOfTextAtSize(encabezado, 9) <= anchoEncabezado) {
+    text(encabezado, 0, 725, { size: cabe(encabezado, bold, 12, anchoEncabezado), f: bold, center: cx });
+  } else {
+    const mitad = encabezado.length / 2;
+    const espacios = [...encabezado.matchAll(/ /g)].map((m) => m.index ?? 0);
+    const corte = espacios.length
+      ? espacios.reduce((a, b) => (Math.abs(b - mitad) < Math.abs(a - mitad) ? b : a))
+      : encabezado.length;
+    const l1 = encabezado.slice(0, corte).trim();
+    const l2 = encabezado.slice(corte).trim();
+    const sz = Math.min(cabe(l1, bold, 10, anchoEncabezado), l2 ? cabe(l2, bold, 10, anchoEncabezado) : 10);
+    text(l1, 0, 731, { size: sz, f: bold, center: cx });
+    if (l2) text(l2, 0, 720, { size: sz, f: bold, center: cx });
+    yTel = 707;
+  }
+  if (v.telefono?.trim()) {
+    const tel = `TEL: ${v.telefono.trim()}`;
+    text(tel, 0, yTel, { size: cabe(tel, bold, 10, anchoJuntoCaja), f: bold, center: cx });
+  }
+  const titulo = `~ ${v.nombre} ~`;
+  text(titulo, 0, 682, { size: cabe(titulo, italic, 22, anchoJuntoCaja), f: italic, center: cx });
 
   // Caja RECIBO (derecha)
-  const boxX = 400, boxW = 152;
   page.drawRectangle({ x: boxX, y: 700, width: boxW, height: 22, color: AZUL });
   text("R E C I B O", boxX, 706, { size: 12, f: bold, color: BLANCO, center: boxX + boxW / 2 });
   page.drawRectangle({ x: boxX, y: 668, width: boxW, height: 32, borderColor: AZUL, borderWidth: 2 });
@@ -125,22 +166,25 @@ export async function construirReciboPDF(d: ReciboData): Promise<Uint8Array> {
   ["DIA", "MES", "AÑO"].forEach((h, i) =>
     text(h, boxX + i * cellW, 644, { size: 8, f: bold, color: BLANCO, center: boxX + i * cellW + cellW / 2 })
   );
-  [dia, mes, anio].forEach((v, i) =>
-    text(v, boxX + i * cellW, 627, { size: 12, f: bold, center: boxX + i * cellW + cellW / 2 })
+  [dia, mes, anio].forEach((val, i) =>
+    text(val, boxX + i * cellW, 627, { size: 12, f: bold, center: boxX + i * cellW + cellW / 2 })
   );
 
-  // Campos
-  const linea = (label: string, valor: string, y: number, labelW = 80) => {
+  // Campos: la cuenta y la CLABE sólo si la villa las tiene (nunca las de otra).
+  const linea = (label: string, valor: string, y: number, labelW: number) => {
     text(label, M, y, { size: 11, f: bold });
     page.drawLine({ start: { x: M + labelW, y: y - 2 }, end: { x: right, y: y - 2 }, thickness: 0.7, color: AZUL });
-    text(valor, M + labelW + 4, y, { size: 11 });
+    const max = right - (M + labelW + 4);
+    text(valor, M + labelW + 4, y, { size: cabe(valor, font, 11, max) });
   };
-  const nombre = d.propietario && d.propietario !== "nan" ? d.propietario : `Casa ${d.numeroCasa}`;
-  linea("Nombre:", nombre, 590);
-  linea("Bancomer:", BANCOMER, 562);
-  linea("Clabe:", CLABE, 534);
-  linea("Domicilio:", `Villa Catania      Número: ${d.numeroCasa}`, 506);
-  linea("Concepto:", d.concepto, 478);
+  const pagador = d.propietario && d.propietario !== "nan" ? d.propietario : `Casa ${d.numeroCasa}`;
+  const lineas: [string, string][] = [["Nombre:", pagador]];
+  if (v.cuenta?.trim()) lineas.push([`${v.banco?.trim() || "Cuenta"}:`, v.cuenta.trim()]);
+  if (v.clabe?.trim()) lineas.push(["Clabe:", v.clabe.trim()]);
+  lineas.push(["Domicilio:", `${v.nombre}      Número: ${d.numeroCasa}`]);
+  lineas.push(["Concepto:", d.concepto]);
+  const labelW = Math.max(80, ...lineas.map(([l]) => bold.widthOfTextAtSize(l, 11) + 8));
+  lineas.forEach(([l, val], i) => linea(l, val, 590 - 28 * i, labelW));
 
   // Cantidad + letra
   const cbX = 380, cbW = 172;
@@ -155,10 +199,8 @@ export async function construirReciboPDF(d: ReciboData): Promise<Uint8Array> {
   text("Cantidad con letra:", M, 380, { size: 10, f: bold });
   text(montoALetras(d.monto), M + 110, 380, { size: 10 });
 
-  text(
-    "Este recibo se genera automáticamente al validar el pago en la app oficial de Villa Catania.",
-    0, 452, { size: 7.5, color: rgb(0.5, 0.5, 0.5), center: W / 2 }
-  );
+  const pie = `Este recibo se genera automáticamente al validar el pago en la app oficial de ${v.nombre}.`;
+  text(pie, 0, 452, { size: cabe(pie, font, 7.5, W - 2 * M), color: rgb(0.5, 0.5, 0.5), center: W / 2 });
 
   return pdf.save();
 }

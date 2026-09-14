@@ -23,12 +23,13 @@ export async function generarReciboAbono(
     return { ok: false, error: e instanceof Error ? e.message : "No autorizado." };
   }
 
-  // Transacción + casa (service role).
+  // Transacción + casa + datos de la villa para el recibo (service role).
   const { data: tx, error: e1 } = await supabaseAdmin
     .from("transactions")
     .select(
       "id, tipo, estado, monto, concepto, folio, recibo_pdf_url, created_at, colonia_id, house_id, " +
-        "house:houses(numero, propietario)"
+        "house:houses(numero, propietario), " +
+        "colonia:colonias(nombre, razon_social, recibo_telefono, recibo_banco, recibo_cuenta, recibo_clabe)"
     )
     .eq("id", transactionId)
     .maybeSingle();
@@ -45,6 +46,14 @@ export async function generarReciboAbono(
     colonia_id: string;
     house_id: string;
     house: { numero: string; propietario: string | null } | null;
+    colonia: {
+      nombre: string;
+      razon_social: string | null;
+      recibo_telefono: string | null;
+      recibo_banco: string | null;
+      recibo_cuenta: string | null;
+      recibo_clabe: string | null;
+    } | null;
   };
 
   // Autorización: el dueño de la casa o el comité.
@@ -68,6 +77,9 @@ export async function generarReciboAbono(
     return { ok: true, url: row.recibo_pdf_url, folio: row.folio ?? 0 };
   }
 
+  // Sin la villa no hay encabezado que imprimir: se corta ANTES de gastar folio.
+  if (!row.colonia) return { ok: false, error: "No se encontró la villa del movimiento." };
+
   // Folio consecutivo (usa el existente si por alguna razón ya lo tiene).
   let folio = row.folio ?? 0;
   if (!folio) {
@@ -88,6 +100,14 @@ export async function generarReciboAbono(
       numeroCasa: row.house?.numero ?? "—",
       concepto: row.concepto,
       monto: Number(row.monto),
+      villa: {
+        nombre: row.colonia.nombre,
+        razonSocial: row.colonia.razon_social,
+        telefono: row.colonia.recibo_telefono,
+        banco: row.colonia.recibo_banco,
+        cuenta: row.colonia.recibo_cuenta,
+        clabe: row.colonia.recibo_clabe,
+      },
     });
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Error armando el PDF." };

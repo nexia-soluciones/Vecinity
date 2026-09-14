@@ -1876,3 +1876,99 @@ un solo error**. Sembradas 7 (`scripts/seed_villa_demo_multas.sql`, idempotente)
 - [ ] Retirar `link_telegram(uuid,text)` cuando no queden deep-links viejos circulando.
 - [ ] Luis re-liga su Telegram desde la app (es la prueba de la puerta nueva por la
       puerta nueva: su teléfono debe pasar de Carlos Demo a su cuenta, con el aviso).
+
+## Sesión 2026-09-01 — Cuenta compartida Guardia_Master para la caseta ✅
+
+La empresa de vigilancia rota al personal, así que se dejó de crear cuenta por vigilante y se
+creó una cuenta compartida de caseta:
+
+- **guardia.master@villacatania.mx** · perfil `Guardia_Master` · role `guardia` · aprobado ·
+  colonia Villa Catania (`ce43b59c-…c2fb`) · id `b75edce7-d9db-4b06-937c-c88d4d11d0d0`.
+- Login verificado con el password grant real (anon key) — entra a `/vigilancia`.
+- La contraseña la tiene Juan; ante un cambio de personal se ROTA la contraseña
+  (Admin API `PUT /auth/v1/admin/users/<id>`), no se crea otra cuenta.
+
+### Gotchas de esta sesión
+- El MCP supabase-nexia **no puede crear auth users** (pide DATABASE_URL) y su `execute_sql`
+  **falla en UPDATE** con un 42601 falso. Alta por GoTrue Admin API
+  (`POST /auth/v1/admin/users` con service key y `email_confirm:true`); escrituras por
+  `/pg/query` con curl.
+- El trigger `on_auth_user_created` crea el perfil como `residente/pendiente`:
+  hay que promoverlo a mano (nombre, role, colonia, aprobado).
+
+### Pendiente
+- [ ] Confirmar con Juan la baja (`is_active=false`) de las cuentas personales viejas:
+      Antonio Serrano (último login 31-ago) y Felipe (sin entrar desde 30-jun).
+
+## Sesión 2026-09-11 — Vecinity para varias villas: recibo, escalamiento y casetas (migr. 097-098) ✅
+
+Vecinity se vendió a otros fraccionamientos (uno de ellos migra desde un sistema propio) y el
+lanzamiento lo hará Daniel. Se escribieron las guías y se cerraron los amarres a Villa Catania que
+sólo se notan cuando existe una segunda villa.
+
+### Guías de lanzamiento (nuevas)
+- `docs/lanzamiento/VILLA_NUEVA.md` — pasos operativos: levantamiento, alta en la BD, pruebas antes
+  de repartir códigos, cutover y reglas. Incluye la tabla de lo que seguía amarrado a Catania.
+- `docs/lanzamiento/MODELO_DE_DATOS.md` — las 79 tablas por módulo, diagramas, los flujos (dinero,
+  multas, credenciales, acceso) y la guía para migrar un sistema existente (orden de carga, mapeo de
+  campos y las lecciones del cutover de Catania).
+
+### Migr. 097 — el recibo y la casa de escalamiento son de la villa
+- El recibo PDF traía **fijos en el código** el nombre, el teléfono, la cuenta Bancomer y la CLABE de
+  Catania: otra villa habría entregado recibos con la **cuenta bancaria** de Catania. Pasaron a
+  `colonias.razon_social/recibo_telefono/recibo_banco/recibo_cuenta/recibo_clabe`; sin cuenta
+  registrada el recibo no imprime ninguna, y el encabezado largo se parte en dos líneas.
+- `bot_escalar` mandaba las escalaciones de Caty a «la casa 128» en **todas** las villas
+  (`bot_config.casa_escalacion`, una fila). Ahora es `colonias.casa_escalacion`; vacía = sólo el comité.
+- Datos de Catania fuera de la migración: `scripts/datos_097_catania.sql`.
+
+### Migr. 098 — cada caseta ve y toca sólo su villa
+Tabla `vecino.puentes` (una caseta activa por villa, token guardado en sha256, `acepta_token_legado`
+para la transición) + `_puente(token) → villa` + `puente_crear`/`puente_rotar` (sólo service_role).
+Las 11 funciones del puente y 8 del lado del comité filtran por esa villa. Huecos que ya existían y
+se cerraron, no sólo los que aparecerían con una segunda caseta:
+- `caseta_pull` bajaba casas, propietarios y **teléfonos de todas las villas** al disco de la caseta;
+  `caseta_replay` escribía en la villa que venía en el payload.
+- `bridge_fast_poll` tomaba **cualquier** apertura pendiente → una caseta abriría la puerta de otra villa.
+- `rfid_panel_data`, `face_panel_data`, `face_review`, `face_retire`, `rfid_set_override`,
+  `rfid_set_umbral` y `baja_vehiculo_comite` sólo pedían `is_admin()`, sin mirar la villa: la cuenta
+  demo que se usa con prospectos alcanzaba a Catania.
+- **Hueco por NULL**: `face_photo`/`face_retire` usaban `house_id NOT IN (… house_id del perfil …)`;
+  un perfil SIN casa (propietario externo, guardia) mete un NULL, la comparación da NULL y el guard
+  no dispara — podía ver cualquier foto biométrica. Ahora `_face_alcanza()` con EXISTS.
+- `camera_state`/`door_commands` tenían un CHECK que sólo permitía el dispositivo `peatonal`: no
+  cabía una segunda puerta. Se relajó a un formato de nombre.
+
+### Cómo se probó
+- `scripts/qa_097.sql` + `qa_097_mutaciones.sh`: 6 casos, 2 mutaciones y control.
+- `scripts/qa_098.sql` + `qa_098_mutaciones.sh`: 40 casos en seco (38 en vivo; 2 son oráculo) y 7
+  mutaciones, una por filtro retirado. `SECO=1` inyecta la migración dentro del BEGIN…ROLLBACK.
+- **Oráculo del recibo**: se renderizaron el generador viejo y el nuevo con los datos de Catania y se
+  compararon en PNG — **0 píxeles distintos**. Además, villa nueva sin rastro de Catania, villa sin
+  datos que no inventa banco, y nombre largo (el render lo delató saliéndose del marco; el texto pasaba).
+- **Oráculo de la 098**: el plan de tarjetas y la copia local de Catania quedan idénticos a los de
+  antes, sólo filtrados.
+- **Hardware real**: tras aplicar, el latido de la Orin avanzó en `puentes.last_seen_at` mientras
+  `rfid_service` se quedó congelada → la caseta autentica con el token legado contra las funciones nuevas.
+
+### Pendiente
+- [ ] Paso 2: `puente_rotar` para la Orin de Catania + su `.env` + reiniciar el servicio (Juan, por Tailscale).
+- [ ] Paso 3: `UPDATE vecino.puentes SET acepta_token_legado = false;` — desde ahí el token de Caty
+      no abre hardware (hoy ese token vive en el workflow de n8n y en el `.env` de la Orin).
+- [ ] Orin: que mande el nombre de su cámara en `camera_push` y que el aviso de rostros no diga
+      «Villa Catania» fijo (`app/poller.py`, `app/replica.py`).
+- [ ] Conciliación bancaria: el importador es para el Excel de BBVA (banco de Catania).
+- [ ] Crons de cobro/recargo/vencidos siguen INACTIVOS en n8n; los cargos los dispara el comité con
+      el botón del panel. El cron recorre TODAS las colonias, incluida la demo ($800/casa).
+
+### Gotchas de esta sesión
+- **miFracc**: desde el 8-sep Daniel clona Vecinity al schema `mifracc` (repo `operia-mifracc`,
+  rediseño con entitlements, independiente de Nexia). Sus docs salieron de este repo el 10-sep
+  (commit `1a2b2a7`, diff neto cero). `mifracc.bot_escalar` tiene el mismo defecto de la casa 128.
+  **No tocar ese schema.** Si las villas nuevas viven ahí, estas guías hay que revisarlas con él.
+- El `apply` a producción lo bloquea el clasificador de auto mode → cada migración lleva su
+  `scripts/aplicar_NNN.sh` y lo corre el Director.
+- Una espera en background que decide por **ausencia** de la marca vieja se pone verde cuando el
+  `curl` falla (pasó con el latido): la condición se exige por valor VÁLIDO y mayor.
+- Los datos reales van fuera de las migraciones (`scripts/datos_0NN_*.sql`), como ya hizo Daniel en
+  mifracc: así la estructura se puede aplicar a una copia sin arrastrarlos.
