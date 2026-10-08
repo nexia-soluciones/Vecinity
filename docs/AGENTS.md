@@ -1972,3 +1972,40 @@ se cerraron, no sólo los que aparecerían con una segunda caseta:
   `curl` falla (pasó con el latido): la condición se exige por valor VÁLIDO y mayor.
 - Los datos reales van fuera de las migraciones (`scripts/datos_0NN_*.sql`), como ya hizo Daniel en
   mifracc: así la estructura se puede aplicar a una copia sin arrastrarlos.
+
+## Sesión 2026-10-07 — Revisión de la tabla de multas: 130 incidencias de Catania invisibles (migr. 099) ⏳
+
+### Hallazgos (`vecino.incident_reports`, 258 filas)
+1. **130 incidencias de Catania con `colonia_id` de «Servicios y Áreas Comunes»** (residuo del import: el
+   infractor era la cuenta de servicio Alberca/Jardinería/Vigilancia, que vive en esa colonia). Categoría y
+   casa reportante son de Catania; ninguna tiene cargo. La RLS filtra por `my_colonia_id()` → el comité NO
+   ve 118 pendientes.
+2. **114 de esas pendientes son de la casa 166** (26-may → 18-jun), todas «Estacionamiento Prohibido» contra
+   «Vigilancia», descripción = sólo fecha/hora, 113 con foto, 0 con placa: usó Vigilancia como «infractor
+   desconocido». Propuesta B: pasarlas a `sin_identificar` (pendiente de confirmar con la villa).
+3. **5 multas sin cargo** (`transaction_id` NULL): 4 contra Vigilancia ($800/$400/$300/$1,200, sin
+   resolución; quejas del servicio, no multas) y **casa 167 $800 (6-may)** resuelta y nunca cobrada.
+   Propuesta C: decidir con el comité.
+4. 1 multa de $1,200 sobre el tope (Vigilancia, del import). 3 rechazadas con monto guardado (115, 126, 176)
+   sin cargo vivo: saldo bien; la 126 sin resolución oficial → no pasó por `cancelar_multa`.
+5. Sano: monto multa = monto cargo, ninguna rechazada con cargo vivo, infractor siempre presente.
+
+### Migr. 099 — `trg_incidencia_misma_villa` (ESCRITA Y PROBADA, NO APLICADA)
+Categoría, casa reportante y casa infractora deben ser de la villa de la incidencia. Sólo revisa lo que
+CAMBIA (todo en INSERT): las viejas con infractor de servicio se siguen resolviendo. QA en seco
+`scripts/qa_099_mutaciones.py`: control verde, m1/m2/m3 muerden, residuo 0.
+**No se movieron las 3 casas de servicio a Catania**: `_cobros_colonia` les cobraría $750/mes.
+
+### Pendiente (Juan)
+- [ ] Aplicar en ESTE orden y en una transacción: el UPDATE de las 130 (abajo) y luego la 099. Con el
+      trigger puesto primero, el movimiento se rechaza (caso c2). El clasificador bloqueó el script de datos.
+      ```sql
+      UPDATE vecino.incident_reports ir SET colonia_id = 'ce43b59c-529b-4960-8dd7-d975e43ac2fb'
+       WHERE ir.colonia_id = '50087279-7bcb-41ba-a9d1-f25dc2a61597' AND ir.transaction_id IS NULL
+         AND EXISTS (SELECT 1 FROM vecino.fine_categories f WHERE f.id = ir.categoria_id
+                       AND f.colonia_id = 'ce43b59c-529b-4960-8dd7-d975e43ac2fb');
+      ```
+      Respaldo de ids (local, gitignored): `docs/snapshots/incidencias_colonia_antes_099.csv`.
+- [ ] Verificar: 0 en «Servicios», Catania 264, trigger vivo, lista del comité con las 118.
+- [ ] B (166 → `sin_identificar`) y C (4 de Vigilancia + casa 167) con la villa. Aun con A, buscar la casa
+      «Vigilancia» en `/dashboard/multas` no la encuentra (sigue en otra colonia).
