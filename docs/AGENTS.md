@@ -2009,3 +2009,35 @@ CAMBIA (todo en INSERT): las viejas con infractor de servicio se siguen resolvie
 - [ ] Verificar: 0 en «Servicios», Catania 264, trigger vivo, lista del comité con las 118.
 - [ ] B (166 → `sin_identificar`) y C (4 de Vigilancia + casa 167) con la villa. Aun con A, buscar la casa
       «Vigilancia» en `/dashboard/multas` no la encuentra (sigue en otra colonia).
+
+## Sesión 2026-11-23 — Pagos de tarjeta acreditados como mantenimiento (corrección + migr. 100) ✅
+
+### Hallazgo
+El **10-ago 17:52** el botón **Auto-conciliar** de `/conciliacion` (paso 2, `conciliar_abono` con casa
+explícita en el concepto) creó 26 abonos de mantenimiento con el estado de cuenta subido el 31-jul.
+13 de ellos eran depósitos de **tarjeta** («tarjeta casa 107», «TAG Casa 188», «Casa254 pagodetarjetas…»)
+cuyas tarjetas YA estaban aprobadas por comprobante → **doble conteo $2,700 en 11 casas**
+(101, 107, 110, 111, 127, 166, 175, 182, 196, 250, 254). 166 y 196 ya se habían revertido el 23-jul y
+volvieron a entrar. Libro = saldo cuadraba (0 descuadres): el error no era aritmético, era de CLASE.
+Causa: `conciliar_abono` sólo deduplicaba contra `transactions.banco_hash`; nunca miraba si el dinero
+era de tarjeta ni si la fila del banco estaba marcada `tarjeta` (088).
+
+### Corrección (`scripts/correccion_tarjetas_2026-11-23.sql`, OK Juan, aplicada)
+Patrón 088: abono → `rechazado` + nota «REVERTIDO… (Auto-conciliar 10-ago; corrección 2026-11-23)» y
+`banco_hash` NULL · `saldo += monto` + estatus (respeta en_convenio) · banco → `tarjeta` · 18 tarjetas
+ligadas por `banco_hash` (monto/150). Guards: 13 abonos en el estado diagnosticado, total = 2,700,
+libro = saldo en toda la villa. Ensayo con RAISE primero. `trg_notify_saldo` no mandó nada (umbral
+$1,600; sólo una casa lo rebasa y no tiene Telegram). Saldos por casa: en la BD, no aquí (repo público).
+**Fuera (dudosos, para el comité):** 140 ($450 «3 tarjetas», sólo 1 tarjeta pendiente) y 147 ($300
+«tarjetas catania…», sin tarjeta adicional). Capa débil sin palabra clave a revisar por comprobante:
+111, 123, 152, 174, 190, 192, 208.
+
+### Migr. 100 — `100_conciliar_no_acredita_tarjetas.sql` (aplicada)
+- `_parece_tarjeta(concepto, monto)` → 'concepto' | 'monto' | NULL; `_mov_es_tarjeta(col, hash)`.
+- `conciliar_abono` + `p_es_mantenimiento boolean DEFAULT false` (DROP de la firma vieja): fila
+  `tarjeta` → `{tarjeta:true}` siempre; parece tarjeta → `{parece_tarjeta, motivo}` salvo confirmación.
+- `conciliar_auto`: no aprueba si la fila es `tarjeta` o el concepto dice tarjeta (el monto solo no).
+- `conciliar_confirmar`: RAISE sobre fila `tarjeta`.
+- Front `/conciliacion`: la fila queda roja con «¿tarjeta o mantenimiento?», botones 🎫 y «es mantenimiento»
+  (reintenta con `p_es_mantenimiento`); el auto NO cae al paso 3 para esas filas.
+- Arnés `scripts/qa_100.sql` 8/8 en vivo (rollback); contra las funciones viejas 0/8 (muerde).

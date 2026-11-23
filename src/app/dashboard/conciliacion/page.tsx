@@ -28,11 +28,40 @@ type Ingreso = {
   dup: boolean;
   estado: "" | "ok" | "dup" | "error" | "propuesta";
   errorMsg?: string;
+  // Migr. 100: la BD no acredita como mantenimiento lo que parece pago de tarjeta
+  // (concepto con tarjeta/tag/acceso… o monto múltiplo de 150 ≤ $600) ni lo que
+  // ya está marcado 'tarjeta'. El comité decide: 🎫 tarjeta, o confirma mantenimiento.
+  pareceTarjeta?: "concepto" | "monto" | "marcada";
+  forzarMtto?: boolean; // el comité confirmó que SÍ es mantenimiento
   // Propuestas por monto+fecha (comprobantes de vecinos que cuadran). El comité
   // aprueba una antes de aplicarla — nada se concilia solo por esta vía.
   propuestas?: Propuesta[];
   propuestaSel?: string; // abonoId elegido cuando hay varios candidatos
 };
+
+type RespTarjeta = { tarjeta?: boolean; parece_tarjeta?: boolean; motivo?: "concepto" | "monto" } | null;
+
+// Lee la respuesta de conciliar_abono / conciliar_auto (migr. 100). Devuelve el
+// parche de la fila si el depósito es (o parece) tarjeta; null si no.
+function filaTarjeta(r: RespTarjeta): Partial<Ingreso> | null {
+  if (r?.tarjeta)
+    return {
+      estado: "error",
+      incluir: false,
+      pareceTarjeta: "marcada",
+      errorMsg: "Ya está marcado como pago de tarjeta — no entra a mantenimiento",
+    };
+  if (r?.parece_tarjeta)
+    return {
+      estado: "error",
+      pareceTarjeta: r.motivo ?? "concepto",
+      errorMsg:
+        r.motivo === "monto"
+          ? "Monto de tarjeta ($150–$600): ¿tarjeta o mantenimiento?"
+          : "El concepto dice tarjeta: ¿tarjeta o mantenimiento?",
+    };
+  return null;
+}
 
 // Egreso (cargo) del estado de cuenta → gasto de la colonia (colonia_expenses).
 // La categoría se auto-sugiere con expense_cat_map (semillas + aprendido, migr. 039).
@@ -541,6 +570,7 @@ export default function ConciliacionPage() {
       porComprobante = 0,
       propuestos = 0,
       pendientes = 0,
+      tarjetas = 0,
       dup = 0;
     const updated = [...ingresos];
     for (let i = 0; i < updated.length; i++) {
@@ -555,10 +585,16 @@ export default function ConciliacionPage() {
         p_monto: row.monto,
         p_fecha: row.fecha || null,
       });
-      const r = data as { dup?: boolean; matched?: boolean; casa?: string } | null;
+      const r = data as ({ dup?: boolean; matched?: boolean; casa?: string } & RespTarjeta) | null;
       if (!error && r?.dup) {
         dup++;
         updated[i] = { ...row, estado: "dup", incluir: false };
+        continue;
+      }
+      const t1 = !error ? filaTarjeta(r) : null;
+      if (t1) {
+        tarjetas++;
+        updated[i] = { ...row, ...t1 };
         continue;
       }
       if (!error && r?.matched) {
@@ -579,6 +615,13 @@ export default function ConciliacionPage() {
           p_ref_key: row.refKey,
           p_fecha: row.fecha || null,
         });
+        const t2 = !e2 ? filaTarjeta(d2 as RespTarjeta) : null;
+        if (t2) {
+          // NO cae al paso 3: proponer un comprobante de mantenimiento es justo el error.
+          tarjetas++;
+          updated[i] = { ...row, ...t2 };
+          continue;
+        }
         if (!e2 && !(d2 as { dup?: boolean })?.dup) {
           auto++;
           updated[i] = { ...row, estado: "ok", incluir: false };
@@ -634,7 +677,8 @@ export default function ConciliacionPage() {
     setAutoBusy(false);
     setAutoResumen(
       `Auto-conciliados: ${auto + porComprobante} (${porComprobante} por comprobante, ${auto} por concepto) · ` +
-        `propuestas por monto+fecha: ${propuestos} · por confirmar a mano: ${pendientes} · ya importados: ${dup}.`
+        `propuestas por monto+fecha: ${propuestos} · por confirmar a mano: ${pendientes} · ` +
+        `parecen tarjeta (decide 🎫 o mantenimiento): ${tarjetas} · ya importados: ${dup}.`
     );
     await cargarMapas();
     await cargarCobertura();
@@ -699,10 +743,15 @@ export default function ConciliacionPage() {
         p_banco_hash: row.hash,
         p_ref_key: row.refKey,
         p_fecha: row.fecha || null,
+        p_es_mantenimiento: !!row.forzarMtto,
       });
+      const t = !error ? filaTarjeta(data as RespTarjeta) : null;
       if (error) {
         err++;
         updated[i] = { ...row, estado: "error", errorMsg: error.message.replace(/^.*?:\s/, "") };
+      } else if (t) {
+        err++;
+        updated[i] = { ...row, ...t };
       } else if ((data as { dup?: boolean })?.dup) {
         dup++;
         updated[i] = { ...row, estado: "dup", incluir: false };
@@ -967,8 +1016,26 @@ export default function ConciliacionPage() {
                           {r.estado === "error" && (
                             <span className="text-[10px] font-semibold text-red-600">{r.errorMsg}</span>
                           )}
+                          {r.forzarMtto && r.estado === "" && (
+                            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 rounded-full px-2 py-0.5">
+                              confirmado: mantenimiento
+                            </span>
+                          )}
+                          {r.estado === "error" &&
+                            (r.pareceTarjeta === "concepto" || r.pareceTarjeta === "monto") && (
+                              <button
+                                onClick={() =>
+                                  setRow(r.key, { forzarMtto: true, estado: "", errorMsg: undefined, incluir: true })
+                                }
+                                className="text-[10px] font-semibold text-slate-600 bg-slate-100 rounded-full px-2 py-0.5 hover:bg-slate-200"
+                                title="Sí es mantenimiento (p.ej. convenio semanal). Queda seleccionado: luego «Conciliar seleccionados»."
+                              >
+                                es mantenimiento
+                              </button>
+                            )}
                           {(r.estado === "" || r.estado === "error") &&
-                            r.monto > 0 && r.monto <= 600 && r.monto % 150 === 0 && (
+                            r.pareceTarjeta !== "marcada" &&
+                            ((r.monto > 0 && r.monto <= 600 && r.monto % 150 === 0) || !!r.pareceTarjeta) && (
                               <button
                                 onClick={() => marcarPagoTarjeta(r.hash)}
                                 className="ml-auto text-[10px] font-semibold text-brand-600 bg-brand-50 rounded-full px-2 py-0.5 hover:bg-brand-100"
