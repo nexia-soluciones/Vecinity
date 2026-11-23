@@ -463,8 +463,26 @@ export default function ConciliacionPage() {
           p_filas: filas,
         });
         if (upErr) throw upErr;
-        const u = up as { nuevas?: number; ya_estaban?: number } | null;
-        guardado = ` · 💾 corte guardado (${u?.nuevas ?? 0} filas nuevas)`;
+        const u = up as {
+          nuevas?: number;
+          ya_estaban?: number;
+          gastos_clasificados?: number;
+          gastos_bandeja?: number;
+          duplicados_exportacion?: number;
+        } | null;
+        // Migr. 101: la BD ya registró los cargos como gastos al guardar el corte
+        // (conocidos clasificados; el resto a la bandeja de /gastos). Ya no hay que
+        // apretar «Importar gastos».
+        setEgresos(outEg.map((o) => (o.dup ? o : { ...o, estado: "ok", incluir: false })));
+        const gCla = u?.gastos_clasificados ?? 0;
+        const gBan = u?.gastos_bandeja ?? 0;
+        const dExp = u?.duplicados_exportacion ?? 0;
+        guardado =
+          ` · 💾 corte guardado (${u?.nuevas ?? 0} filas nuevas)` +
+          (gCla + gBan > 0
+            ? ` · 🧾 ${gCla + gBan} gastos registrados (${gCla} clasificados · ${gBan} a la bandeja de Gastos)`
+            : "") +
+          (dExp > 0 ? ` · ${dExp} repetidos de otro archivo ignorados` : "");
         await cargarCobertura();
       } catch {
         guardado = " · ⚠️ no se pudo guardar el corte (la conciliación manual sigue funcionando)";

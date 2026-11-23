@@ -2041,3 +2041,26 @@ $1,600; sólo una casa lo rebasa y no tiene Telegram). Saldos por casa: en la BD
 - Front `/conciliacion`: la fila queda roja con «¿tarjeta o mantenimiento?», botones 🎫 y «es mantenimiento»
   (reintenta con `p_es_mantenimiento`); el auto NO cae al paso 3 para esas filas.
 - Arnés `scripts/qa_100.sql` 8/8 en vivo (rollback); contra las funciones viejas 0/8 (muerde).
+
+## Sesión 2026-11-23 (b) — Gastos desde el estado de cuenta: respaldo jul–nov + migr. 101 ✅
+
+### Hallazgo
+Gastos y Finanzas vacíos desde agosto: el comité SÍ subía el Excel (`subir_corte_banco` → `bank_movs`),
+pero el paso «Importar gastos» era un SEGUNDO botón que nadie apretó. 115 cargos ($394,380, jul–nov)
+pendientes en `bank_movs`. 3 de ellos ($403.10, comisiones de julio) eran el MISMO cargo de dos archivos
+con el concepto recortado (otra huella). Los 10 gastos de julio capturados a mano tenían huellas que ya no
+existen en el banco (re-export).
+
+### Respaldo (`scripts/backfill_gastos_banco_2026-11.sql`, OK Juan «el banco manda, sin duplicar», aplicado)
+Catálogo: SEGURIDAD → Vigilancia, RFC del jardinero → Jardinería · 3 duplicados → `descartado` con nota ·
+10 gastos de julio ligados a su fila del banco (fecha/monto/concepto del banco, categoría del comité) ·
+102 importados con `importar_gasto_banco` como el comité: 84 clasificados, 18 a la bandeja («Otros»,
+$46k). Invariantes: 0 cargos pendientes, 0 huellas repetidas, gastos = banco por mes
+(jul 125,271.95 · ago 80,917.08 · sep 106,490.63 · oct 80,796.60 · nov 500.48).
+
+### Migr. 101 — `101_corte_banco_registra_gastos.sql` (aplicada)
+`subir_corte_banco` registra cada cargo nuevo como gasto en el mismo paso (clasificado o bandeja) y una fila
+que ya vino en otro archivo con el concepto recortado entra `descartado` (cargos y abonos). Respuesta +
+`gastos_clasificados/gastos_bandeja/duplicados_exportacion`. Front: el aviso de subida lo dice y la lista
+de egresos ya sale importada; `/gastos` muestra «🏦 Gastos del banco hasta…» (ámbar si > 7 días).
+Arnés `scripts/qa_101.sql` 4/4 en vivo (rollback); contra la función vieja 0/4.

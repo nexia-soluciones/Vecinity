@@ -94,6 +94,7 @@ export default function GastosPage() {
   const [coloniaId, setColoniaId] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [gastos, setGastos] = useState<Gasto[]>([]);
+  const [bancoHasta, setBancoHasta] = useState<{ fecha: string; dias: number } | null>(null);
   const [proyectos, setProyectos] = useState<Proyecto[]>([]);
   const [clasif, setClasif] = useState<Record<string, Clasif>>({});
   const [filtro, setFiltro] = useState<string>(""); // "" = todas · categoría exacta · "__bien"
@@ -183,6 +184,10 @@ export default function GastosPage() {
       setColoniaId(p.colonia_id);
       setUserId(user.id);
       await Promise.all([cargarGastos(), cargarCategorias()]);
+      // Los gastos salen del estado de cuenta (migr. 101): hasta qué día está cargado.
+      const { data: cob } = await supabaseBrowser.rpc("cobertura_banco");
+      const c = cob as { ultima_fecha?: string | null; dias_atraso?: number | null } | null;
+      if (c?.ultima_fecha) setBancoHasta({ fecha: c.ultima_fecha, dias: c.dias_atraso ?? 0 });
       setReady(true);
     })();
   }, [router, cargarGastos, cargarCategorias]);
@@ -414,6 +419,22 @@ export default function GastosPage() {
         </div>
 
         <h1 className="text-2xl font-bold text-slate-800 mt-4">Gastos de la colonia</h1>
+        {bancoHasta && (
+          <p className={`text-xs mt-1 ${bancoHasta.dias > 7 ? "text-amber-700" : "text-slate-500"}`}>
+            🏦 Gastos del banco hasta el {fecha(bancoHasta.fecha)}
+            {bancoHasta.dias > 7 && (
+              <>
+                {" "}· faltan {bancoHasta.dias} días —{" "}
+                <button
+                  onClick={() => router.push("/dashboard/conciliacion")}
+                  className="underline font-semibold"
+                >
+                  sube el estado de cuenta
+                </button>
+              </>
+            )}
+          </p>
+        )}
 
         {/* ===== Semáforo de pagos recurrentes (migr. 094) ===== */}
         <PagosRecurrentes />
