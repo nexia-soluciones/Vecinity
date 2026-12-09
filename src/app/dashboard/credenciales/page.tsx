@@ -7,6 +7,7 @@ import { supabaseBrowser } from "@/lib/supabase/browser";
 import { callRpc, runOrError } from "@/lib/rpc";
 import { comprimirFoto } from "@/lib/draftGuardia";
 import AccesoPeatonal from "../_components/AccesoPeatonal";
+import { ResumenTarjetasCasa, TarjetasPorCasa, type Tarjeta } from "../_components/TarjetasCasa";
 
 /**
  * Credenciales de acceso (tarjetas PVC impresas en la Zebra).
@@ -511,6 +512,10 @@ export default function CredencialesPage() {
               Aún no hay tarjetas solicitadas.
             </p>
           ) : (
+            <>
+            <div className="mb-2">
+              <ResumenTarjetasCasa ts={solVivas as unknown as Tarjeta[]} />
+            </div>
             <ul className="flex flex-col gap-2">
               {solVivas.map((s) => (
                 <li key={s.id} className="bg-white rounded-2xl p-3.5 ring-1 ring-slate-100">
@@ -571,6 +576,7 @@ export default function CredencialesPage() {
                 </li>
               ))}
             </ul>
+            </>
           )}
           {solCerradas.length > 0 && (
             <details className="mt-2">
@@ -924,6 +930,9 @@ export default function CredencialesPage() {
                 })()}
               </section>
             )}
+
+            {/* Tarjetas por casa: qué tiene cada casa y si ya está pagado */}
+            {coloniaId && <TarjetasPorCasa coloniaId={coloniaId} />}
           </>
         )}
 

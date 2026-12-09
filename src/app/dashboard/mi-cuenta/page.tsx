@@ -7,6 +7,7 @@ import { supabaseBrowser } from "@/lib/supabase/browser";
 import { generarReciboAbono } from "../recibo-actions";
 import { VerResolucionButton } from "../_components/VerResolucionButton";
 import AccesoPeatonal from "../_components/AccesoPeatonal";
+import { TarjetasDeMiCasa } from "../_components/TarjetasCasa";
 
 type Mov = {
   id: string;
@@ -141,6 +142,8 @@ export default function MiCuentaPage() {
             </p>
           </div>
         )}
+
+        {houseId && <TarjetasDeMiCasa houseId={houseId} />}
 
         <section className="mt-4">
           <h2 className="text-sm font-bold text-slate-700 mb-2">
