@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { COLOR_CATEGORIA, canon } from "@/lib/categorias";
+import { EstadosBanco } from "./EstadosBanco";
 
 // Transparencia financiera — visible para TODO residente aprobado.
 // Tanto las entradas como los gastos tienen una razón: los ingresos ya vienen
@@ -87,6 +88,7 @@ export default function FinanzasPage() {
   const [mes, setMes] = useState(() => mesMX(new Date().toISOString()));
   const [proyAbierto, setProyAbierto] = useState<string | null>(null);
   const [filtroCat, setFiltroCat] = useState<string>(""); // "" = todas
+  const [yo, setYo] = useState<{ colonia_id: string; esComite: boolean } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -96,11 +98,12 @@ export default function FinanzasPage() {
       if (!user) return router.replace("/login");
       const { data: prof } = await supabaseBrowser
         .from("profiles")
-        .select("approval_status")
+        .select("approval_status, role, colonia_id")
         .eq("id", user.id)
         .maybeSingle();
-      const p = prof as unknown as { approval_status: string } | null;
+      const p = prof as unknown as { approval_status: string; role: string; colonia_id: string } | null;
       if (!p || p.approval_status !== "aprobado") return router.replace("/esperando");
+      setYo({ colonia_id: p.colonia_id, esComite: p.role === "admin" || p.role === "comite" });
 
       const [{ data: ins }, { data: gs }, { data: pr }, { data: dd }] = await Promise.all([
         supabaseBrowser
@@ -356,6 +359,9 @@ export default function FinanzasPage() {
             </ul>
           </section>
         )}
+
+        {/* Estados de cuenta del banco (migr. 104) */}
+        {yo && <EstadosBanco coloniaId={yo.colonia_id} esComite={yo.esComite} />}
 
         {/* Proyectos */}
         <section className="mt-6 mb-6">
