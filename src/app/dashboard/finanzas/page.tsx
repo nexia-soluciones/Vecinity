@@ -132,12 +132,16 @@ export default function FinanzasPage() {
     })();
   }, [router]);
 
-  // Meses disponibles (últimos 6 con actividad, más el actual)
+  // Meses disponibles: todos, desde el primer mes con GASTOS registrados hasta
+  // el actual. Antes de eso sólo hay ingresos en el sistema y el mes se leería
+  // como «entró dinero y no se gastó nada», que no es cierto.
   const meses = useMemo(() => {
-    const set = new Set<string>([mesMX(new Date().toISOString())]);
+    const actual = mesMX(new Date().toISOString());
+    const desde = gastos.reduce((m, g) => (g.fecha_pago.slice(0, 7) < m ? g.fecha_pago.slice(0, 7) : m), actual);
+    const set = new Set<string>([actual]);
     for (const i of ingresos) set.add(mesMX(i.created_at));
     for (const g of gastos) set.add(g.fecha_pago.slice(0, 7));
-    return Array.from(set).sort().reverse().slice(0, 6);
+    return Array.from(set).filter((m) => m >= desde && m <= actual).sort().reverse();
   }, [ingresos, gastos]);
 
   const ingresosMes = useMemo(
